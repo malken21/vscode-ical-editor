@@ -6,7 +6,8 @@ src/**
 .github/**
 tsconfig.json
 package-lock.json
-README.md
-LICENSE
 **/*.map
 **.ts
+*.vsix
+.steer/**
+RESULT-*.md
