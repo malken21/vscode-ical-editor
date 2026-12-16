@@ -29,10 +29,10 @@ jobs:
         run: npm run compile
 
       - name: Package extension
-        run: npx @vscode/vsce package
+        run: npx @vscode/vsce@4.1.1 package
 
       - name: Publish to Marketplace
-        run: npx @vscode/vsce publish --oidc --packagePath *.vsix
+        run: npx @vscode/vsce@4.1.1 publish --oidc --packagePath *.vsix
 
       - name: Create Release
         if: startsWith(github.ref, 'refs/tags/')
