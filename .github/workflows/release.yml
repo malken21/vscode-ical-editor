@@ -32,7 +32,7 @@ jobs:
         run: npx @vscode/vsce package
 
       - name: Publish to Marketplace
-        run: npx @vscode/vsce publish --packagePath *.vsix --oidc
+        run: npx @vscode/vsce publish --oidc --packagePath *.vsix
 
       - name: Create Release
         if: startsWith(github.ref, 'refs/tags/')
