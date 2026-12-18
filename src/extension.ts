@@ -1,22 +1,26 @@
 import * as vscode from 'vscode';
 import { ICalEditorProvider } from './iCalEditorProvider';
+import { strings } from './strings';
 
-export function activate(context: vscode.ExtensionContext) {
-    // Register our custom editor provider
-    context.subscriptions.push(ICalEditorProvider.register(context));
-
-    // Register command to toggle text view (open as text)
-    context.subscriptions.push(vscode.commands.registerCommand('marumasa.icalEditor.toggleText', (uri?: vscode.Uri) => {
-        let resource = uri;
-        if (!resource && vscode.window.tabGroups.activeTabGroup.activeTab?.input instanceof vscode.TabInputCustom) {
-            resource = vscode.window.tabGroups.activeTabGroup.activeTab.input.uri;
-        }
-
-        if (resource && resource.toString().endsWith('.ics')) {
-            // Open the same resource with the default text editor
-            vscode.commands.executeCommand('vscode.openWith', resource, 'default', vscode.ViewColumn.Active);
-        } else {
-            vscode.window.showInformationMessage(vscode.l10n.t('openIcalFileMessage'));
-        }
-    }));
+function isIcsUri(uri: vscode.Uri): boolean {
+	return uri.path.toLowerCase().endsWith('.ics');
 }
+
+export function activate(context: vscode.ExtensionContext): void {
+	context.subscriptions.push(ICalEditorProvider.register(context));
+
+	// Reopen the current calendar with the default text editor.
+	context.subscriptions.push(vscode.commands.registerCommand('marumasa.icalEditor.toggleText', (uri?: unknown) => {
+		let resource = uri instanceof vscode.Uri ? uri : undefined;
+		const activeInput = vscode.window.tabGroups.activeTabGroup.activeTab?.input;
+		if (!resource && activeInput instanceof vscode.TabInputCustom) {
+			resource = activeInput.uri;
+		}
+		if (resource && isIcsUri(resource)) {
+			return vscode.commands.executeCommand('vscode.openWith', resource, 'default', vscode.ViewColumn.Active);
+		}
+		return vscode.window.showInformationMessage(strings.openIcalFileMessage());
+	}));
+}
+
+export function deactivate(): void { }

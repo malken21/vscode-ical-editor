@@ -19,7 +19,7 @@ jobs:
       - name: Setup Node
         uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: 22
           cache: 'npm'
 
       - name: Install dependencies
@@ -27,6 +27,9 @@ jobs:
 
       - name: Compile
         run: npm run compile
+
+      - name: Test
+        run: npm test
 
       - name: Package extension
         run: npx @vscode/vsce@4.1.1 package
