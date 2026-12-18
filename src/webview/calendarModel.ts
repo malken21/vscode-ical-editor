@@ -194,8 +194,9 @@ export class CalendarModel {
 	/** An empty calendar, used for empty documents. */
 	static create(): CalendarModel {
 		const root = new ICAL.Component('vcalendar');
-		root.updatePropertyWithValue('prodid', DEFAULT_PRODID);
+		// VERSION first, as in RFC 5545's examples; some simple readers expect it there.
 		root.updatePropertyWithValue('version', '2.0');
+		root.updatePropertyWithValue('prodid', DEFAULT_PRODID);
 		return new CalendarModel(root);
 	}
 

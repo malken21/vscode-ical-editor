@@ -329,7 +329,7 @@ describe('adding and deleting', () => {
 		const key = model.addEvent({ title: 'Lunch', location: 'Cafe', description: 'With Ann' },
 			{ allDay: false, start: new Date('2026-07-10T03:00:00Z'), end: new Date('2026-07-10T04:00:00Z') });
 		const out = model.toString();
-		assert.match(out, /^BEGIN:VCALENDAR\r\n/);
+		assert.match(out, /^BEGIN:VCALENDAR\r\nVERSION:2\.0\r\nPRODID:/);
 		assert.match(out, /UID:[^\r\n]+@vscode-ical-editor/);
 		assert.match(out, /DTSTAMP:\d{8}T\d{6}Z/);
 		assert.match(out, /DTSTART:20260710T030000Z/);
