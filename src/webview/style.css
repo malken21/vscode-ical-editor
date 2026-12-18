@@ -330,3 +330,19 @@ body {
 body.modal-active .fc-popover {
     visibility: hidden !important;
 }
+/* The hidden attribute must win over display rules such as .btn and .error-message. */
+[hidden] {
+    display: none !important;
+}
+
+.error-message {
+    margin: 8px 16px 0;
+}
+
+.recurring-note {
+    margin: 0 0 16px;
+    padding: 8px 12px;
+    border-left: 3px solid var(--focus-border);
+    background-color: var(--secondary-bg);
+    font-size: 12px;
+}

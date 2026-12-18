@@ -1,219 +1,215 @@
+import { randomBytes } from 'crypto';
 import * as vscode from 'vscode';
-import * as path from 'path';
+import { escapeHtml, jsonForScript, withLineEndings } from './htmlUtils';
+import {
+	isFromWebviewMessage,
+	type FromWebviewMessage,
+	type ToWebviewMessage,
+	type WebviewInitialData
+} from './shared/protocol';
+import { strings, webviewStrings } from './strings';
+
+function createNonce(): string {
+	return randomBytes(16).toString('base64');
+}
 
 export class ICalEditorProvider implements vscode.CustomTextEditorProvider {
 
+	public static readonly viewType = 'marumasa.icalEditor';
+
 	public static register(context: vscode.ExtensionContext): vscode.Disposable {
-		const provider = new ICalEditorProvider(context);
-		const providerRegistration = vscode.window.registerCustomEditorProvider(ICalEditorProvider.viewType, provider);
-		return providerRegistration;
+		return vscode.window.registerCustomEditorProvider(ICalEditorProvider.viewType, new ICalEditorProvider(context));
 	}
 
-	private static readonly viewType = 'marumasa.icalEditor';
+	constructor(private readonly context: vscode.ExtensionContext) { }
 
-	constructor(
-		private readonly context: vscode.ExtensionContext
-	) { }
+	private get webviewRoot(): vscode.Uri {
+		return vscode.Uri.joinPath(this.context.extensionUri, 'out', 'webview');
+	}
 
-	/**
-	 * Called when our custom editor is opened.
-	 */
 	public async resolveCustomTextEditor(
 		document: vscode.TextDocument,
 		webviewPanel: vscode.WebviewPanel,
 		_token: vscode.CancellationToken
 	): Promise<void> {
-		// Setup initial content for the webview
-		webviewPanel.webview.options = {
+		const webview = webviewPanel.webview;
+		webview.options = {
 			enableScripts: true,
-			localResourceRoots: [
-				vscode.Uri.file(path.join(this.context.extensionPath, 'media'))
-			]
+			localResourceRoots: [this.webviewRoot]
 		};
-		webviewPanel.webview.html = this.getHtmlForWebview(webviewPanel.webview);
+		webview.html = this.getHtmlForWebview(webview);
 
-		function updateWebview() {
-			console.log('Sending update message to webview, text length:', document.getText().length);
-			webviewPanel.webview.postMessage({
-				type: 'update',
-				text: document.getText(),
+		const send = (message: ToWebviewMessage): void => {
+			void webview.postMessage(message);
+		};
+		const sendDocument = (): void => {
+			send({ type: 'update', text: document.getText(), version: document.version });
+		};
+
+		const disposables: vscode.Disposable[] = [];
+
+		disposables.push(vscode.workspace.onDidChangeTextDocument(e => {
+			// Saving or reverting fires an event with no content changes; nothing to send.
+			if (e.document.uri.toString() === document.uri.toString() && e.contentChanges.length > 0) {
+				sendDocument();
+			}
+		}));
+
+		disposables.push(webview.onDidReceiveMessage((message: unknown) => {
+			if (!isFromWebviewMessage(message)) {
+				return;
+			}
+			this.handleMessage(document, message, send, sendDocument).catch((error: unknown) => {
+				void vscode.window.showErrorMessage(error instanceof Error ? error.message : String(error));
+				sendDocument();
 			});
-		}
+		}));
 
-		// Hook up event handlers so that we can synchronize the webview with the text document.
-		//
-		// The text document acts as our model. The webview is the view.
-		//
-		// 1. Update the webview when the document changes (e.g. if edited in text editor)
-		const changeDocumentSubscription = vscode.workspace.onDidChangeTextDocument(e => {
-			if (e.document.uri.toString() === document.uri.toString()) {
-				updateWebview();
-			}
-		});
-
-		// 2. Updates from the webview (e.g. user edits in calendar)
-		webviewPanel.webview.onDidReceiveMessage(e => {
-			switch (e.type) {
-				case 'ready':
-					updateWebview();
-					return;
-				case 'update':
-					// Replace the entire document with the new content from the calendar
-					this.updateTextDocument(document, e.text);
-					return;
-				case 'deleteRequest':
-					vscode.window.showWarningMessage(vscode.l10n.t('deleteEventConfirm'), { modal: true }, vscode.l10n.t('yes'), vscode.l10n.t('no'))
-						.then(selection => {
-							if (selection === vscode.l10n.t('yes')) {
-								webviewPanel.webview.postMessage({ type: 'deleteConfirm' });
-							}
-						});
-					return;
-			}
-		});
-
-		// Make sure we get rid of the listener when our editor is closed.
 		webviewPanel.onDidDispose(() => {
-			changeDocumentSubscription.dispose();
+			for (const disposable of disposables) {
+				disposable.dispose();
+			}
 		});
 	}
 
-	/**
-	 * Get the static html used for the editor webviews.
-	 */
-	private getHtmlForWebview(webview: vscode.Webview): string {
-		// Local path to script and css for the webview
-		const scriptUri = webview.asWebviewUri(vscode.Uri.file(
-			path.join(this.context.extensionPath, 'media', 'ical-editor.js')
-		));
-
-		const styleUri = webview.asWebviewUri(vscode.Uri.file(
-			path.join(this.context.extensionPath, 'media', 'ical-editor.css')
-		));
-
-		// Use CDN for libraries for now (ensure CSP allows it)
-		// In a real production extension, these should be bundled.
-		const fullCalendarJs = 'https://cdn.jsdelivr.net/npm/fullcalendar@6.1.10/index.global.min.js';
-		const iCalJs = 'https://cdnjs.cloudflare.com/ajax/libs/ical.js/1.5.0/ical.min.js';
-		const fontAwesomeCss = 'https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css';
-
-		return `
-			<!DOCTYPE html>
-			<html lang="${vscode.env.language}">
-			<head>
-				<meta charset="UTF-8">
-				<meta name="viewport" content="width=device-width, initial-scale=1.0">
-                <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src ${webview.cspSource} https: data:; script-src ${webview.cspSource} https: 'unsafe-inline' 'unsafe-eval'; style-src ${webview.cspSource} https: 'unsafe-inline'; font-src https: data:;">
-                
-				<link href="${styleUri}" rel="stylesheet" />
-                <link href="${fontAwesomeCss}" rel="stylesheet" />
-                
-                <script src="${fullCalendarJs}"></script>
-                <script src="${iCalJs}"></script>
-
-                <!-- Block Service Worker registration to prevent "InvalidStateError" in VSCode Webviews -->
-                <script>
-                    if ('serviceWorker' in navigator) {
-                        navigator.serviceWorker.register = function() {
-                            console.log('Service Worker registration intercepted and blocked to prevent Webview errors.');
-                            return Promise.resolve();
-                        };
-                    }
-                </script>
-
-				<title>${vscode.l10n.t('displayName')}</title>
-			</head>
-			<body>
-				<div class="app-container">
-                    <header class="app-header">
-                        <h1><i class="fa-solid fa-calendar-days"></i> ${vscode.l10n.t('displayName')}</h1>
-                        <!-- Actions like import/export are less relevant here as it's a document editor, 
-                             but we might want 'Refresh' or specific Calendar view toggles -->
-                    </header>
-                    
-                    <main class="calendar-container">
-                        <div id="calendar"></div>
-                    </main>
-                </div>
-
-                <!-- Event Modal -->
-                <div id="eventModal" class="modal">
-                    <div class="modal-content">
-                        <div class="modal-header">
-                            <h2 id="modalTitle">${vscode.l10n.t('editEvent')}</h2>
-                            <span class="close">&times;</span>
-                        </div>
-                        <div class="modal-body">
-                            <form id="eventForm">
-                                <div class="form-group">
-                                    <label for="eventTitle">${vscode.l10n.t('title')}</label>
-                                    <input type="text" id="eventTitle" required placeholder="${vscode.l10n.t('titlePlaceholder')}">
-                                </div>
-                                <div class="form-group-inline">
-                                    <label class="checkbox-container">
-                                        <input type="checkbox" id="allDayCheckbox">
-                                        <span class="checkmark"></span>
-                                        ${vscode.l10n.t('allDay')}
-                                    </label>
-                                </div>
-                                <div class="form-group row">
-                                    <div class="col">
-                                        <label for="startDate">${vscode.l10n.t('startDate')}</label>
-                                        <input type="datetime-local" id="startDate" required>
-                                    </div>
-                                    <div class="col" id="endDateContainer">
-                                        <label for="endDate">${vscode.l10n.t('endDate')}</label>
-                                        <input type="datetime-local" id="endDate" required>
-                                    </div>
-                                </div>
-                                <div class="form-group">
-                                    <label for="eventLocation">${vscode.l10n.t('location')}</label>
-                                    <div class="input-with-icon">
-                                        <i class="fa-solid fa-location-dot"></i>
-                                        <input type="text" id="eventLocation" placeholder="${vscode.l10n.t('locationPlaceholder')}">
-                                    </div>
-                                </div>
-                                <div class="form-group">
-                                    <label for="eventDescription">${vscode.l10n.t('description')}</label>
-                                    <textarea id="eventDescription" rows="3" placeholder="${vscode.l10n.t('descriptionPlaceholder')}"></textarea>
-                                </div>
-                                <div class="form-actions">
-                                    <button type="button" id="deleteEventBtn" class="btn btn-danger" style="display: none;">
-                                        <i class="fa-solid fa-trash-can"></i> ${vscode.l10n.t('delete')}
-                                    </button>
-                                    <div class="right-actions">
-                                        <button type="button" class="btn btn-secondary cancel-btn">${vscode.l10n.t('cancel')}</button>
-                                        <button type="submit" class="btn btn-primary submit-btn">${vscode.l10n.t('save')}</button>
-                                    </div>
-                                </div>
-                            </form>
-                        </div>
-                    </div>
-                </div>
-
-				<script src="${scriptUri}"></script>
-			</body>
-			</html>`;
+	private async handleMessage(
+		document: vscode.TextDocument,
+		message: FromWebviewMessage,
+		send: (message: ToWebviewMessage) => void,
+		sendDocument: () => void
+	): Promise<void> {
+		switch (message.type) {
+			case 'ready':
+				sendDocument();
+				return;
+			case 'edit': {
+				// The webview edited an older version: refuse, and send the current text instead.
+				if (message.baseVersion !== document.version) {
+					sendDocument();
+					return;
+				}
+				const text = withLineEndings(message.text, document.eol === vscode.EndOfLine.CRLF);
+				if (text === document.getText() || !(await this.replaceDocument(document, text))) {
+					// No change event will follow, so confirm the state explicitly.
+					sendDocument();
+				}
+				return;
+			}
+			case 'deleteRequest': {
+				const confirm = strings.delete();
+				const question = message.recurring ? strings.deleteSeriesConfirm() : strings.deleteEventConfirm();
+				const selection = await vscode.window.showWarningMessage(question, { modal: true }, confirm);
+				if (selection === confirm) {
+					send({ type: 'deleteConfirmed', eventKey: message.eventKey });
+				}
+				return;
+			}
+		}
 	}
 
-	/**
-	 * Write out the json to a document.
-	 */
-	private updateTextDocument(document: vscode.TextDocument, text: string) {
+	private getHtmlForWebview(webview: vscode.Webview): string {
+		const scriptUri = webview.asWebviewUri(vscode.Uri.joinPath(this.webviewRoot, 'main.js'));
+		const styleUri = webview.asWebviewUri(vscode.Uri.joinPath(this.webviewRoot, 'main.css'));
+		const nonce = createNonce();
+		const ws = webviewStrings();
+		const initialData: WebviewInitialData = { locale: vscode.env.language, strings: ws };
+		const t = (text: string): string => escapeHtml(text);
+
+		// Libraries are bundled into main.js, so only this extension's own files load.
+		// style-src keeps 'unsafe-inline' because FullCalendar injects its styles at run time.
+		const csp = [
+			`default-src 'none'`,
+			`img-src ${webview.cspSource} data:`,
+			`font-src ${webview.cspSource} data:`,
+			`style-src ${webview.cspSource} 'unsafe-inline'`,
+			`script-src 'nonce-${nonce}'`
+		].join('; ');
+
+		return `<!DOCTYPE html>
+<html lang="${t(vscode.env.language)}">
+<head>
+	<meta charset="UTF-8">
+	<meta name="viewport" content="width=device-width, initial-scale=1.0">
+	<meta http-equiv="Content-Security-Policy" content="${t(csp)}">
+	<link href="${t(styleUri.toString())}" rel="stylesheet">
+	<title>${t(strings.displayName())}</title>
+</head>
+<body>
+	<div class="app-container">
+		<header class="app-header">
+			<h1><i class="fa-solid fa-calendar-days"></i> ${t(strings.displayName())}</h1>
+		</header>
+		<div id="errorBanner" class="error-message" role="alert" hidden></div>
+		<main class="calendar-container">
+			<div id="calendar"></div>
+		</main>
+	</div>
+
+	<div id="eventModal" class="modal">
+		<div class="modal-content" role="dialog" aria-modal="true" aria-labelledby="modalTitle">
+			<div class="modal-header">
+				<h2 id="modalTitle"></h2>
+				<span id="closeModal" class="close" role="button" aria-label="${t(strings.close())}">&times;</span>
+			</div>
+			<div class="modal-body">
+				<form id="eventForm">
+					<p id="recurringNote" class="recurring-note" hidden>${t(ws.recurringNote)}</p>
+					<div class="form-group">
+						<label for="eventTitle">${t(strings.title())}</label>
+						<input type="text" id="eventTitle" required placeholder="${t(strings.titlePlaceholder())}">
+					</div>
+					<div class="form-group-inline">
+						<label class="checkbox-container">
+							<input type="checkbox" id="allDayCheckbox">
+							<span class="checkmark"></span>
+							${t(strings.allDay())}
+						</label>
+					</div>
+					<div class="form-group row">
+						<div class="col">
+							<label for="startDate">${t(strings.startDate())}</label>
+							<input type="datetime-local" id="startDate" required>
+						</div>
+						<div class="col" id="endDateContainer">
+							<label for="endDate">${t(strings.endDate())}</label>
+							<input type="datetime-local" id="endDate" required>
+						</div>
+					</div>
+					<div class="form-group">
+						<label for="eventLocation">${t(strings.location())}</label>
+						<div class="input-with-icon">
+							<i class="fa-solid fa-location-dot"></i>
+							<input type="text" id="eventLocation" placeholder="${t(strings.locationPlaceholder())}">
+						</div>
+					</div>
+					<div class="form-group">
+						<label for="eventDescription">${t(strings.description())}</label>
+						<textarea id="eventDescription" rows="3" placeholder="${t(strings.descriptionPlaceholder())}"></textarea>
+					</div>
+					<div class="form-actions">
+						<button type="button" id="deleteEventBtn" class="btn btn-danger" hidden>
+							<i class="fa-solid fa-trash-can"></i> ${t(strings.delete())}
+						</button>
+						<div class="right-actions">
+							<button type="button" id="cancelButton" class="btn btn-secondary cancel-btn">${t(strings.cancel())}</button>
+							<button type="submit" class="btn btn-primary submit-btn">${t(strings.save())}</button>
+						</div>
+					</div>
+				</form>
+			</div>
+		</div>
+	</div>
+
+	<script id="initial-data" type="application/json" nonce="${nonce}">${jsonForScript(initialData)}</script>
+	<script src="${t(scriptUri.toString())}" nonce="${nonce}"></script>
+</body>
+</html>`;
+	}
+
+	private async replaceDocument(document: vscode.TextDocument, text: string): Promise<boolean> {
 		const edit = new vscode.WorkspaceEdit();
-
-		// Replace the entire document content
-		const fullRange = new vscode.Range(
-			document.positionAt(0),
-			document.positionAt(document.getText().length)
-		);
-
-		edit.replace(
-			document.uri,
-			fullRange,
-			text
-		);
-
+		const fullRange = new vscode.Range(document.positionAt(0), document.positionAt(document.getText().length));
+		edit.replace(document.uri, fullRange, text);
 		return vscode.workspace.applyEdit(edit);
 	}
 }

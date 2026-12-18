@@ -31,6 +31,21 @@ npm install
 npm run compile
 ```
 
+拡張機能本体（`src/*.ts`）は `tsc` で、Webview（`src/webview/*.ts`）は esbuild で `out/` にビルドします。FullCalendar・ical.js・Font Awesome は npm から取り込んで同梱するため、実行時にネットワークは使いません。
+
+### テスト
+
+```bash
+npm test
+```
+
+### 監視ビルド
+
+```bash
+npm run watch          # 拡張機能本体
+npm run watch:webview  # Webview
+```
+
 ### デバッグ
 
 F5 キーを押して「Extension Development Host」を起動し、テスト用の `.ics` ファイルを開いて動作を確認してください。
